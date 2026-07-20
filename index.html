@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Body Measurement - Uniform Sizing</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/posenet"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+body { background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+.container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+h1 { text-align: center; font-size: 2rem; margin-bottom: 8px; color: #f8fafc; }
+.subtitle { text-align: center; color: #94a3b8; margin-bottom: 30px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+@media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+.card { background: #1e293b; border-radius: 16px; padding: 24px; border: 1px solid #334155; }
+.card h2 { font-size: 1.2rem; margin-bottom: 16px; color: #38bdf8; }
+#video-wrapper { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 3/4; }
+#video-wrapper video, #video-wrapper canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+video { transform: scaleX(-1); }
+canvas { transform: scaleX(-1); }
+.controls { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+.btn { padding: 12px 24px; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; transition: all 0.2s; font-weight: 600; }
+.btn-primary { background: #3b82f6; color: #fff; }
+.btn-primary:hover { background: #2563eb; }
+.btn-primary:disabled { background: #475569; cursor: not-allowed; }
+.btn-success { background: #22c55e; color: #fff; }
+.btn-success:hover { background: #16a34a; }
+.btn-warning { background: #f59e0b; color: #000; }
+.btn-warning:hover { background: #d97706; }
+.btn-danger { background: #ef4444; color: #fff; }
+.btn-danger:hover { background: #dc2626; }
+#status { margin-top: 12px; padding: 12px; border-radius: 8px; font-size: 0.9rem; }
+.status-idle { background: #1e293b; color: #94a3b8; border: 1px solid #334155; }
+.status-capturing { background: #1e3a5f; color: #93c5fd; border: 1px solid #3b82f6; }
+.status-done { background: #14532d; color: #86efac; border: 1px solid #22c55e; }
+.status-error { background: #450a0a; color: #fca5a5; border: 1px solid #ef4444; }
+.status-warning { background: #451a03; color: #fdba74; border: 1px solid #f59e0b; }
+.countdown { font-size: 4rem; font-weight: 800; color: #f59e0b; text-align: center; padding: 20px; }
+.measurements { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.measure-item { background: #0f172a; padding: 12px 16px; border-radius: 8px; }
+.measure-item .label { font-size: 0.8rem; color: #94a3b8; }
+.measure-item .value { font-size: 1.4rem; font-weight: 700; color: #f8fafc; }
+.measure-item .unit { font-size: 0.8rem; color: #64748b; }
+.size-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.size-table th, .size-table td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 0.9rem; }
+.size-table th { color: #38bdf8; font-weight: 600; }
+.size-table td { color: #cbd5e1; }
+.size-match { background: #14532d; }
+.height-input { display: flex; gap: 12px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.height-input input { padding: 10px 16px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 1rem; width: 120px; }
+.instructions { color: #94a3b8; font-size: 0.9rem; line-height: 1.6; }
+.instructions li { margin-bottom: 6px; }
+.pose-status { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 0.8rem; font-weight: 600; }
+.pose-detect { background: #22c55e; color: #052e16; }
+.pose-none { background: #475569; color: #cbd5e1; }
+.help-text { font-size: 0.85rem; color: #64748b; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Uniform Body Measurement</h1>
+  <p class="subtitle">Stand in front of your camera to get measured</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Camera</h2>
+      <div id="video-wrapper">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="btn btn-success" onclick="startCamera()">Start Camera</button>
+        <button id="switchBtn" class="btn btn-warning" onclick="switchCamera()" style="display:none">Switch Cam</button>
+        <button id="captureBtn" class="btn btn-primary" onclick="captureMeasurement()" disabled>Capture</button>
+        <button id="resetBtn" class="btn btn-warning" onclick="resetAll()" style="display:none">New Measurement</button>
+      </div>
+      <div id="status" class="status-idle">Waiting to start camera...</div>
+      <div class="height-input" id="heightInput" style="display:none">
+        <label>Height:</label>
+        <input type="number" id="heightCm" value="170" min="50" max="300" style="width:80px" oninput="cmToFt(this.value)">
+        <span style="color:#94a3b8">cm</span>
+        <span style="color:#475569">or</span>
+        <input type="number" id="heightFt" value="5" min="1" max="8" style="width:50px" oninput="ftInToCm()">
+        <span style="color:#94a3b8">ft</span>
+        <input type="number" id="heightIn" value="7" min="0" max="11" style="width:50px" oninput="ftInToCm()">
+        <span style="color:#94a3b8">in</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Measurements</h2>
+      <div id="resultsArea">
+        <ol class="instructions" id="instructions">
+          <li>Click <strong>Start Camera</strong></li>
+          <li>Stand <strong>1.5-2m</strong> from camera, full body visible</li>
+          <li>Stand straight, arms slightly away from body</li>
+          <li>Enter your <strong>actual height</strong> for calibration</li>
+          <li>Click <strong>Capture</strong></li>
+        </ol>
+        <div id="measurementsDisplay" style="display:none">
+          <div class="measurements" id="measurementsGrid"></div>
+          <h3 style="margin-top:20px; color:#38bdf8; font-size:1rem;">Suggested Uniform Size</h3>
+          <table class="size-table" id="sizeTable">
+            <thead><tr><th>Garment</th><th>Size</th><th>Based On</th></tr></thead>
+            <tbody id="sizeBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let video, canvas, ctx, net;
+let isDetecting = false;
+let capturedMeasurements = null;
+let currentStream = null;
+let facingMode = 'user';
+let isCapturing = false;
+
+function cmToFt(cm) {
+  const v = parseFloat(cm);
+  if (!v) return;
+  const totalIn = v / 2.54;
+  const ft = Math.floor(totalIn / 12);
+  const inch = Math.round(totalIn % 12);
+  document.getElementById('heightFt').value = ft;
+  document.getElementById('heightIn').value = inch;
+}
+
+function ftInToCm() {
+  const ft = parseFloat(document.getElementById('heightFt').value) || 0;
+  const inc = parseFloat(document.getElementById('heightIn').value) || 0;
+  const cm = Math.round((ft * 12 + inc) * 2.54);
+  if (cm > 0) document.getElementById('heightCm').value = cm;
+}
+
+async function startCamera() {
+  video = document.getElementById('video');
+  canvas = document.getElementById('canvas');
+  ctx = canvas.getContext('2d');
+
+  if (currentStream) {
+    currentStream.getTracks().forEach(t => t.stop());
+  }
+
+  try {
+    const constraints = {
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: facingMode }
+    };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    currentStream = stream;
+    video.srcObject = stream;
+    video.setAttribute('playsinline', '');
+    video.muted = true;
+    try { await video.play(); } catch (e) {
+      document.getElementById('status').textContent = 'Tap screen then click Start Camera';
+      document.getElementById('status').className = 'status-warning';
+    }
+    await new Promise(r => setTimeout(r, 200));
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    if (facingMode === 'user') {
+      video.style.transform = 'scaleX(-1)';
+      canvas.style.transform = 'scaleX(-1)';
+    } else {
+      video.style.transform = 'scaleX(1)';
+      canvas.style.transform = 'scaleX(1)';
+    }
+
+    document.getElementById('startBtn').disabled = true;
+    document.getElementById('startBtn').textContent = 'Loading PoseNet...';
+    document.getElementById('switchBtn').style.display = 'inline-block';
+    document.getElementById('status').className = 'status-capturing';
+    document.getElementById('status').textContent = 'Loading AI model...';
+    document.getElementById('heightInput').style.display = 'flex';
+
+    net = await posenet.load({
+      architecture: 'MobileNetV1',
+      outputStride: 16,
+      inputResolution: { width: 320, height: 240 },
+      multiplier: 0.75
+    });
+
+    document.getElementById('captureBtn').disabled = false;
+    document.getElementById('startBtn').textContent = 'Camera Ready';
+    document.getElementById('status').textContent = 'Ready! Enter your height and click Capture.';
+    document.getElementById('status').className = 'status-done';
+
+    startPoseLoop();
+  } catch (err) {
+    document.getElementById('status').className = 'status-error';
+    document.getElementById('status').textContent = 'Camera error: ' + err.message;
+  }
+}
+
+function switchCamera() {
+  facingMode = facingMode === 'user' ? 'environment' : 'user';
+  document.getElementById('status').textContent = 'Switching camera...';
+  document.getElementById('status').className = 'status-capturing';
+  startCamera();
+}
+
+async function startPoseLoop() {
+  isDetecting = true;
+  async function detect() {
+    if (!isDetecting) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    try {
+      const pose = await net.estimateSinglePose(video, { flipHorizontal: false });
+      if (pose.score > 0.5) {
+        drawKeypoints(pose.keypoints);
+        drawSkeleton(pose.keypoints);
+      }
+    } catch (e) {}
+
+    requestAnimationFrame(detect);
+  }
+  detect();
+}
+
+function drawKeypoints(keypoints) {
+  keypoints.forEach(kp => {
+    if (kp.score > 0.5) {
+      ctx.beginPath();
+      ctx.arc(kp.position.x, kp.position.y, 4, 0, 2 * Math.PI);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  });
+}
+
+function drawSkeleton(keypoints) {
+  const connections = [
+    [5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],
+    [11,13],[13,15],[12,14],[14,16]
+  ];
+  connections.forEach(([i,j]) => {
+    const a = keypoints[i], b = keypoints[j];
+    if (a && b && a.score > 0.5 && b.score > 0.5) {
+      ctx.beginPath();
+      ctx.moveTo(a.position.x, a.position.y);
+      ctx.lineTo(b.position.x, b.position.y);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+  });
+}
+
+async function captureMeasurement() {
+  const heightInput = document.getElementById('heightCm');
+  const realHeight = parseFloat(heightInput.value);
+  if (!realHeight || realHeight < 50 || realHeight > 300) {
+    document.getElementById('status').textContent = 'Enter a valid height (50-300 cm)';
+    document.getElementById('status').className = 'status-error';
+    return;
+  }
+
+  if (isCapturing) return;
+  isCapturing = true;
+  document.getElementById('captureBtn').disabled = true;
+  document.getElementById('captureBtn').textContent = '3';
+  document.getElementById('status').textContent = 'Stand still... 3';
+  document.getElementById('status').className = 'status-warning';
+
+  for (let c = 3; c > 0; c--) {
+    document.getElementById('captureBtn').textContent = c;
+    document.getElementById('status').textContent = `Stand still... ${c}`;
+    await new Promise(r => setTimeout(r, 1000));
+  }
+
+  document.getElementById('captureBtn').textContent = 'Measuring...';
+  document.getElementById('status').textContent = 'Capturing frames...';
+  document.getElementById('status').className = 'status-capturing';
+
+  try {
+    isDetecting = false;
+
+    const poses = [];
+    for (let i = 0; i < 8; i++) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const pose = await net.estimateSinglePose(canvas, { flipHorizontal: false });
+      if (pose.score > 0.5) poses.push(pose);
+      document.getElementById('status').textContent = `Capturing frame ${i+1}/8 (${poses.length} good detections)`;
+      await new Promise(r => setTimeout(r, 250));
+    }
+
+    if (poses.length < 3) {
+      document.getElementById('status').textContent = 'Could not detect body clearly. Ensure full body is visible, good lighting, and stand 1.5-2m from camera.';
+      document.getElementById('status').className = 'status-error';
+      document.getElementById('captureBtn').disabled = false;
+      document.getElementById('captureBtn').textContent = 'Capture';
+      isCapturing = false;
+      isDetecting = true; startPoseLoop();
+      return;
+    }
+
+    const avg = avgPoses(poses);
+
+    const measurements = calculateMeasurements(avg, realHeight);
+    if (!measurements || measurements.debug) {
+      document.getElementById('status').textContent = 'Could not detect body landmarks. Ensure full body is visible with good lighting.';
+      document.getElementById('status').className = 'status-error';
+      document.getElementById('captureBtn').disabled = false;
+      document.getElementById('captureBtn').textContent = 'Capture';
+      isCapturing = false;
+      isDetecting = true; startPoseLoop();
+      return;
+    }
+    capturedMeasurements = measurements;
+    displayMeasurements(measurements);
+    suggestSize(measurements);
+
+    document.getElementById('status').textContent = 'Measurement complete!';
+    document.getElementById('status').className = 'status-done';
+    document.getElementById('captureBtn').textContent = 'Captured';
+    isCapturing = false;
+    document.getElementById('resetBtn').style.display = 'inline-block';
+  } catch (err) {
+    document.getElementById('status').textContent = 'Error: ' + err.message;
+    document.getElementById('status').className = 'status-error';
+    document.getElementById('captureBtn').disabled = false;
+    document.getElementById('captureBtn').textContent = 'Capture';
+    isCapturing = false;
+  }
+  isDetecting = true; startPoseLoop();
+}
+
+function avgPoses(poses) {
+  const MIN_SCORE = 0.15;
+  const kps = poses[0].keypoints.map((_, idx) => {
+    let sumX = 0, sumY = 0, sumScore = 0, count = 0;
+    poses.forEach(p => {
+      const kp = p.keypoints[idx];
+      if (kp.score >= MIN_SCORE && isFinite(kp.position.x) && isFinite(kp.position.y)) {
+        sumX += kp.position.x;
+        sumY += kp.position.y;
+        sumScore += kp.score;
+        count++;
+      }
+    });
+    return {
+      position: { x: count > 0 ? sumX / count : null, y: count > 0 ? sumY / count : null },
+      score: count > 0 ? sumScore / count : 0
+    };
+  });
+  return { keypoints: kps };
+}
+
+function calculateMeasurements(pose, realHeightCm) {
+  const kp = pose.keypoints;
+  function v(idx) { return kp[idx]; }
+  function valid(k) { return k && isFinite(k.position.x) && isFinite(k.position.y); }
+
+  const parts = {
+    nose: v(0), lEye: v(1), rEye: v(2),
+    lShoulder: v(5), rShoulder: v(6),
+    lElbow: v(7), rElbow: v(8),
+    lWrist: v(9), rWrist: v(10),
+    lHip: v(11), rHip: v(12),
+    lKnee: v(13), rKnee: v(14),
+    lAnkle: v(15), rAnkle: v(16)
+  };
+
+  function dist(a, b) {
+    if (!valid(a) || !valid(b)) return null;
+    return Math.sqrt((a.position.x - b.position.x) ** 2 + (a.position.y - b.position.y) ** 2);
+  }
+  function mid(a, b) {
+    if (!valid(a) || !valid(b)) return null;
+    return { position: { x: (a.position.x + b.position.x) / 2, y: (a.position.y + b.position.y) / 2 }, score: (a.score + b.score) / 2 };
+  }
+
+  const p = parts;
+  const sw = dist(p.lShoulder, p.rShoulder) || 0;
+  const hw = dist(p.lHip, p.rHip) || 0;
+  const noseMid = mid(p.lAnkle, p.rAnkle) || p.lAnkle || p.rAnkle;
+  const headToAnkle = valid(p.nose) && noseMid ? dist(p.nose, noseMid) : null;
+  const shoulderToHip = valid(p.lShoulder) && valid(p.lHip) ? dist(p.lShoulder, p.lHip) : (valid(p.rShoulder) && valid(p.rHip) ? dist(p.rShoulder, p.rHip) : null);
+
+  let scale = null;
+  if (headToAnkle && headToAnkle > 0) {
+    scale = realHeightCm / headToAnkle;
+  } else if (sw > 0) {
+    scale = realHeightCm / (sw * 4.2);
+  } else if (hw > 0) {
+    scale = realHeightCm / (hw * 10);
+  } else if (shoulderToHip && shoulderToHip > 0) {
+    scale = realHeightCm / (shoulderToHip * 2.5);
+  }
+
+  if (!scale || scale <= 0) {
+    return null;
+  }
+
+  const measurements = {};
+  function calc(name, val) {
+    if (val !== null && isFinite(val)) measurements[name] = Math.round(val * scale);
+  }
+
+  calc('shoulderWidth', dist(p.lShoulder, p.rShoulder));
+  calc('hipWidth', dist(p.lHip, p.rHip));
+  calc('leftArm', dist(p.lShoulder, p.lElbow) !== null && dist(p.lElbow, p.lWrist) !== null
+    ? dist(p.lShoulder, p.lElbow) + dist(p.lElbow, p.lWrist) : null);
+  calc('rightArm', dist(p.rShoulder, p.rElbow) !== null && dist(p.rElbow, p.rWrist) !== null
+    ? dist(p.rShoulder, p.rElbow) + dist(p.rElbow, p.rWrist) : null);
+  calc('leftLeg', dist(p.lHip, p.lKnee) !== null && dist(p.lKnee, p.lAnkle) !== null
+    ? dist(p.lHip, p.lKnee) + dist(p.lKnee, p.lAnkle) : null);
+  calc('rightLeg', dist(p.rHip, p.rKnee) !== null && dist(p.rKnee, p.rAnkle) !== null
+    ? dist(p.rHip, p.rKnee) + dist(p.rKnee, p.rAnkle) : null);
+  calc('chest', dist(p.lShoulder, p.rShoulder));
+  calc('waist', dist(p.lHip, p.rHip));
+  calc('neck', dist(p.lShoulder, p.rShoulder));
+  calc('headWidth', dist(p.lEye, p.rEye));
+  calc('headHeight', dist(p.nose, mid(p.lEye, p.rEye)));
+
+  measurements.bodyHeight = realHeightCm;
+  if (measurements.chest !== undefined) measurements.chestCircumference = Math.round(measurements.chest * 1.2 * 2);
+  if (measurements.waist !== undefined) measurements.waistCircumference = Math.round(measurements.waist * 1.2 * 2);
+  if (measurements.neck !== undefined) measurements.neck = Math.round(measurements.neck * 0.35);
+
+  return measurements;
+}
+
+function displayMeasurements(m) {
+  document.getElementById('instructions').style.display = 'none';
+  const display = document.getElementById('measurementsDisplay');
+  display.style.display = 'block';
+
+  const labels = {
+    bodyHeight: 'Body Height', shoulderWidth: 'Shoulder Width', chest: 'Chest Width',
+    chestCircumference: 'Chest Circumference', waist: 'Waist Width',
+    waistCircumference: 'Waist Circumference', hipWidth: 'Hip Width',
+    neck: 'Neck Width', leftArm: 'Left Arm Length', rightArm: 'Right Arm Length',
+    leftLeg: 'Left Leg Length', rightLeg: 'Right Leg Length',
+    headWidth: 'Head Width', headHeight: 'Head Height'
+  };
+
+  const grid = document.getElementById('measurementsGrid');
+  grid.innerHTML = '';
+  Object.entries(labels).forEach(([key, label]) => {
+    const val = m[key];
+    if (val === undefined || val === null) return;
+    const displayVal = isFinite(val) ? val : '—';
+    const div = document.createElement('div');
+    div.className = 'measure-item';
+    div.innerHTML = `<div class="label">${label}</div><div class="value">${displayVal} <span class="unit">cm</span></div>`;
+    grid.appendChild(div);
+  });
+}
+
+function suggestSize(m) {
+  const tbody = document.getElementById('sizeBody');
+  tbody.innerHTML = '';
+  const chest = m.chestCircumference || m.chest * 4;
+  const waist = m.waistCircumference || m.waist * 4;
+  const shoulder = m.shoulderWidth;
+
+  if (!isFinite(chest) || !isFinite(waist)) {
+    tbody.innerHTML = '<tr><td colspan="3">Not enough measurements for size suggestion</td></tr>';
+    return;
+  }
+
+  function size(v, xs, s, m, l, xl, xxl) {
+    if (v < xs) return 'XS';
+    if (v < s) return 'S';
+    if (v < m) return 'M';
+    if (v < l) return 'L';
+    if (v < xl) return 'XL';
+    if (v < xxl) return '2XL';
+    return '3XL';
+  }
+
+  const shirtSize = size(chest, 86, 94, 102, 110, 118, 126);
+  const pantsSize = size(waist, 58, 66, 74, 82, 90, 98);
+
+  tbody.innerHTML = `
+    <tr><td>Shirt / Top</td><td><strong>${shirtSize}</strong></td><td>Chest ${Math.round(chest)} cm</td></tr>
+    <tr><td>Pants / Bottom</td><td><strong>${pantsSize}</strong></td><td>Waist ${Math.round(waist)} cm</td></tr>
+  `;
+}
+
+function resetAll() {
+  capturedMeasurements = null;
+  isCapturing = false;
+  document.getElementById('measurementsDisplay').style.display = 'none';
+  document.getElementById('instructions').style.display = 'block';
+  document.getElementById('captureBtn').disabled = false;
+  document.getElementById('captureBtn').textContent = 'Capture';
+  document.getElementById('resetBtn').style.display = 'none';
+  document.getElementById('status').textContent = 'Ready! Enter your height and click Capture.';
+  document.getElementById('status').className = 'status-done';
+}
+</script>
+</body>
+</html>

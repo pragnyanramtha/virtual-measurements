@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Test Images - Body Measurement</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/posenet"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+body { background: #0f172a; color: #e2e8f0; padding: 20px; }
+h1 { text-align: center; margin-bottom: 20px; }
+.gallery { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-bottom: 24px; }
+.gallery img { width: 120px; height: 160px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid #334155; transition: 0.2s; }
+.gallery img:hover, .gallery img.active { border-color: #3b82f6; }
+.test-area { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; max-width: 1000px; margin: 0 auto; }
+@media (max-width: 700px) { .test-area { grid-template-columns: 1fr; } }
+.card { background: #1e293b; border-radius: 16px; padding: 24px; border: 1px solid #334155; }
+.card h2 { font-size: 1.1rem; margin-bottom: 16px; color: #38bdf8; }
+#image-wrapper { position: relative; background: #000; border-radius: 12px; overflow: hidden; min-height: 400px; }
+#image-wrapper img, #image-wrapper canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; }
+#status { margin-top: 12px; padding: 12px; border-radius: 8px; }
+.ok { background: #14532d; color: #86efac; border: 1px solid #22c55e; }
+.err { background: #450a0a; color: #fca5a5; border: 1px solid #ef4444; }
+.info { background: #1e3a5f; color: #93c5fd; border: 1px solid #3b82f6; }
+.measurements { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mitem { background: #0f172a; padding: 8px 12px; border-radius: 6px; }
+.mitem .label { font-size: 0.75rem; color: #94a3b8; }
+.mitem .value { font-size: 1.1rem; font-weight: 700; color: #f8fafc; }
+</style>
+</head>
+<body>
+<h1>Test Image Pose Detection</h1>
+<div class="gallery" id="gallery"></div>
+<div class="test-area">
+  <div class="card">
+    <h2>Pose Detection</h2>
+    <div id="image-wrapper">
+      <img id="testImg" src="" alt="Select an image">
+      <canvas id="overlay"></canvas>
+    </div>
+    <div id="status" class="info" style="margin-top:12px">Select an image to test</div>
+  </div>
+  <div class="card">
+    <h2>Measurements (at 170cm height)</h2>
+    <div class="measurements" id="results"></div>
+    <div id="keypointDebug" style="margin-top:12px;font-size:0.75rem;color:#94a3b8;font-family:monospace;white-space:pre-wrap"></div>
+  </div>
+</div>
+
+<script>
+const IMAGES = [
+  { name: 'person1.jpg', w: 480, h: 320 },
+  { name: 'person2.jpg', w: 480, h: 719 },
+  { name: 'person3.jpg', w: 480, h: 720 },
+  { name: 'person4.jpg', w: 480, h: 720 },
+  { name: 'fb1.jpg', w: 600, h: 900 },
+  { name: 'fb2.jpg', w: 600, h: 900 },
+  { name: 'fb3.jpg', w: 600, h: 900 },
+  { name: 'fb4.jpg', w: 600, h: 900 },
+  { name: 'fb5.jpg', w: 600, h: 900 },
+];
+
+let net = null;
+let currentImg = null;
+
+const gallery = document.getElementById('gallery');
+IMAGES.forEach(img => {
+  const el = document.createElement('img');
+  el.src = 'test-images/' + img.name;
+  el.dataset.name = img.name;
+  el.onclick = () => processImage(img.name);
+  gallery.appendChild(el);
+});
+
+async function loadModel() {
+  document.getElementById('status').textContent = 'Loading PoseNet...';
+  document.getElementById('status').className = 'info';
+  net = await posenet.load({
+    architecture: 'MobileNetV1', outputStride: 16,
+    inputResolution: { width: 320, height: 240 }, multiplier: 0.75
+  });
+  document.getElementById('status').textContent = 'PoseNet ready. Select an image.';
+  document.getElementById('status').className = 'ok';
+}
+
+async function processImage(name) {
+  if (!net) { await loadModel(); }
+
+  document.querySelectorAll('.gallery img').forEach(el => {
+    el.classList.toggle('active', el.dataset.name === name);
+  });
+
+  const img = document.getElementById('testImg');
+  img.src = 'test-images/' + name;
+  document.getElementById('results').innerHTML = '';
+  document.getElementById('keypointDebug').textContent = 'Loading...';
+  document.getElementById('status').textContent = 'Processing...';
+  document.getElementById('status').className = 'info';
+
+  await new Promise(r => { img.onload = r; if (img.complete) r(); });
+
+  const canvas = document.getElementById('overlay');
+  const wrapper = document.getElementById('image-wrapper');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+
+  const pose = await net.estimateSinglePose(img, { flipHorizontal: false });
+
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const kp = pose.keypoints;
+  const good = kp.filter(k => k.score >= 0.3);
+  const names = ['nose','lEye','rEye','lEar','rEar','lShoulder','rShoulder','lElbow','rElbow','lWrist','rWrist','lHip','rHip','lKnee','rKnee','lAnkle','rAnkle'];
+
+  ctx.strokeStyle = '#22c55e';
+  ctx.lineWidth = 2;
+
+  const pairs = [
+    [5,6],[5,7],[6,8],[7,9],[8,10],[5,11],[6,12],[11,12],[11,13],[12,14],[13,15],[14,16]
+  ];
+  pairs.forEach(([i,j]) => {
+    const a = pose.keypoints[i], b = pose.keypoints[j];
+    if (a.score >= 0.3 && b.score >= 0.3) {
+      ctx.beginPath(); ctx.moveTo(a.position.x, a.position.y);
+      ctx.lineTo(b.position.x, b.position.y); ctx.stroke();
+    }
+  });
+
+  good.forEach(k => {
+    ctx.beginPath();
+    ctx.arc(k.position.x, k.position.y, 4, 0, 2 * Math.PI);
+    ctx.fillStyle = k.score > 0.5 ? '#ef4444' : '#f59e0b';
+    ctx.fill();
+  });
+
+  const debug = [];
+  kp.forEach((k, i) => {
+    const ok = k.score >= 0.3 ? 'OK' : 'LOW';
+    debug.push(`${names[i]}: ${ok} (${(k.score*100).toFixed(0)}%) x=${k.position.x.toFixed(0)} y=${k.position.y.toFixed(0)}`);
+  });
+  document.getElementById('keypointDebug').textContent = debug.join('\n');
+
+  const result = calculateMeasurementsDebug(pose, 170);
+  if (result.measurements) {
+    const container = document.getElementById('results');
+    const items = [
+      ['Shoulder Width', result.measurements.shoulderWidth, 'cm'],
+      ['Chest Circ', result.measurements.chestCircumference, 'cm'],
+      ['Waist Circ', result.measurements.waistCircumference, 'cm'],
+      ['Hip Width', result.measurements.hipWidth, 'cm'],
+      ['Left Arm', result.measurements.leftArm, 'cm'],
+      ['Right Arm', result.measurements.rightArm, 'cm'],
+      ['Left Leg', result.measurements.leftLeg, 'cm'],
+      ['Right Leg', result.measurements.rightLeg, 'cm'],
+    ];
+    items.forEach(([label, val, unit]) => {
+      const div = document.createElement('div');
+      div.className = 'mitem';
+      div.innerHTML = `<div class="label">${label}</div><div class="value">${val !== undefined ? val + ' ' + unit : 'N/A'}</div>`;
+      container.appendChild(div);
+    });
+    document.getElementById('status').textContent = 'Measurements calculated ✓';
+    document.getElementById('status').className = 'ok';
+  } else {
+    document.getElementById('status').textContent = result.reason;
+    document.getElementById('status').className = 'err';
+  }
+
+  // Append debug detail
+  const dbg = document.getElementById('keypointDebug');
+  dbg.textContent += '\n\n' + result.detail;
+}
+
+function calculateMeasurementsDebug(pose, realHeightCm) {
+  const kp = pose.keypoints;
+  function v(idx) { return kp[idx]; }
+  function valid(k) { return k && isFinite(k.position.x) && isFinite(k.position.y); }
+  const names = ['nose','lEye','rEye','lEar','rEar','lShoulder','rShoulder','lElbow','rElbow','lWrist','rWrist','lHip','rHip','lKnee','rKnee','lAnkle','rAnkle'];
+
+  const parts = {
+    nose: v(0), lEye: v(1), rEye: v(2),
+    lShoulder: v(5), rShoulder: v(6),
+    lElbow: v(7), rElbow: v(8),
+    lWrist: v(9), rWrist: v(10),
+    lHip: v(11), rHip: v(12),
+    lKnee: v(13), rKnee: v(14),
+    lAnkle: v(15), rAnkle: v(16)
+  };
+
+  function dist(a, b) {
+    if (!valid(a) || !valid(b)) return null;
+    return Math.sqrt((a.position.x - b.position.x) ** 2 + (a.position.y - b.position.y) ** 2);
+  }
+  function mid(a, b) {
+    if (!valid(a) || !valid(b)) return null;
+    return { position: { x: (a.position.x + b.position.x) / 2, y: (a.position.y + b.position.y) / 2 }, score: (a.score + b.score) / 2 };
+  }
+
+  const p = parts;
+  const sw = dist(p.lShoulder, p.rShoulder);
+  const noseMid = mid(p.lAnkle, p.rAnkle);
+  const headToAnkle = valid(p.nose) && noseMid ? dist(p.nose, noseMid) : null;
+
+  const detailLines = [
+    `--- Scale Calculation ---`,
+    `shoulderWidth (px): ${sw !== null ? sw.toFixed(1) : 'NULL (one/both shoulders not detected)'}`,
+    `headToAnkle (px): ${headToAnkle !== null ? headToAnkle.toFixed(1) : 'NULL (nose or ankles not detected)'}`,
+    `nose valid: ${valid(p.nose)}, ankleMid valid: ${noseMid !== null}`,
+    `lAnkle score: ${p.lAnkle.score.toFixed(2)}, rAnkle score: ${p.rAnkle.score.toFixed(2)}`,
+    `lShoulder score: ${p.lShoulder.score.toFixed(2)}, rShoulder score: ${p.rShoulder.score.toFixed(2)}`,
+  ];
+
+  let scale = null;
+  if (headToAnkle && headToAnkle > 0) {
+    scale = realHeightCm / headToAnkle;
+    detailLines.push(`Using head-to-ankle scale: 170 / ${headToAnkle.toFixed(1)} = ${scale.toFixed(3)}`);
+  } else if (sw && sw > 0) {
+    scale = realHeightCm / (sw * 4.2);
+    detailLines.push(`Using shoulder-width proxy scale: 170 / (${sw.toFixed(1)} * 4.2) = ${scale.toFixed(3)}`);
+  } else {
+    detailLines.push(`BOTH scaling methods FAILED - cannot determine pixel-to-cm ratio`);
+  }
+
+  if (!scale || scale <= 0) {
+    return { measurements: null, reason: 'Could not determine scale (need shoulders or full body visible)', detail: detailLines.join('\n') };
+  }
+
+  const measurements = {};
+  function calc(name, val) {
+    if (val !== null && isFinite(val)) measurements[name] = Math.round(val * scale);
+  }
+
+  calc('shoulderWidth', dist(p.lShoulder, p.rShoulder));
+  calc('hipWidth', dist(p.lHip, p.rHip));
+  calc('leftArm', dist(p.lShoulder, p.lElbow) !== null && dist(p.lElbow, p.lWrist) !== null
+    ? dist(p.lShoulder, p.lElbow) + dist(p.lElbow, p.lWrist) : null);
+  calc('rightArm', dist(p.rShoulder, p.rElbow) !== null && dist(p.rElbow, p.rWrist) !== null
+    ? dist(p.rShoulder, p.rElbow) + dist(p.rElbow, p.rWrist) : null);
+  calc('leftLeg', dist(p.lHip, p.lKnee) !== null && dist(p.lKnee, p.lAnkle) !== null
+    ? dist(p.lHip, p.lKnee) + dist(p.lKnee, p.lAnkle) : null);
+  calc('rightLeg', dist(p.rHip, p.rKnee) !== null && dist(p.rKnee, p.rAnkle) !== null
+    ? dist(p.rHip, p.rKnee) + dist(p.rKnee, p.rAnkle) : null);
+  calc('chest', dist(p.lShoulder, p.rShoulder));
+  calc('waist', dist(p.lHip, p.rHip));
+
+  measurements.bodyHeight = realHeightCm;
+  if (measurements.chest !== undefined) measurements.chestCircumference = Math.round(measurements.chest * 1.2 * 2);
+  if (measurements.waist !== undefined) measurements.waistCircumference = Math.round(measurements.waist * 1.2 * 2);
+
+  const calced = Object.entries(measurements).filter(([k,v]) => v !== undefined).map(([k,v]) => `${k}: ${v}`).join(', ');
+  detailLines.push(`--- Results ---`);
+  detailLines.push(`Measurements: ${calced || 'none'}`);
+
+  return { measurements, reason: 'OK', detail: detailLines.join('\n') };
+}
+
+loadModel();
+</script>
+</body>
+</html>
